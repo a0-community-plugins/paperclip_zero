@@ -1,7 +1,7 @@
 name: paperclip_zero
 title: Paperclip Zero
 description: Paperclip Zero control room for Agent Zero with employees, queue management, runs, and scheduler-backed execution.
-version: 1.0.0
+version: 1.0.1
 settings_sections: []
 per_project_config: false
 per_agent_config: false

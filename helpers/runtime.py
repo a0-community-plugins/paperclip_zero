@@ -441,17 +441,23 @@ class RuntimeService:
         self.state_path = self.base_dir / STATE_FILE_NAME
         self.scheduler_backend = scheduler_backend or AgentZeroSchedulerBackend()
 
+    def _create_default_state(self) -> PaperclipState:
+        state = PaperclipState(settings=DEFAULT_SETTINGS.model_copy(deep=True))
+        self._ensure_governance_rules(state)
+        self._ensure_adapters(state)
+        self._normalize_org_relationships(state)
+        self._normalize_governance_rule_scopes(state)
+        self._normalize_adapter_registry(state)
+        self.save_state_model(state)
+        return state
+
     def load_state_model(self) -> PaperclipState:
         if not self.state_path.exists():
-            state = PaperclipState(settings=DEFAULT_SETTINGS.model_copy(deep=True))
-            self._ensure_governance_rules(state)
-            self._ensure_adapters(state)
-            self._normalize_org_relationships(state)
-            self._normalize_governance_rule_scopes(state)
-            self._normalize_adapter_registry(state)
-            self.save_state_model(state)
-            return state
-        state = PaperclipState.model_validate_json(self.state_path.read_text())
+            return self._create_default_state()
+        text = self.state_path.read_text()
+        if not text.strip():
+            return self._create_default_state()
+        state = PaperclipState.model_validate_json(text)
         changed = False
         if state.settings.default_system_prompt == LEGACY_DEFAULT_SYSTEM_PROMPT:
             state.settings.default_system_prompt = DEFAULT_SETTINGS.default_system_prompt
