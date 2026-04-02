@@ -1,0 +1,2843 @@
+<script type="module">
+  import { store } from "/plugins/paperclip_zero/webui/paperclip-store.js";
+
+  function paperclipZeroSelectOrgNode(employeeId) {
+    store.selectOrgEmployee(employeeId);
+  }
+
+  async function loadMermaid() {
+    try {
+      const { default: mermaid } = await import(
+        "https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs"
+      );
+      store.setMermaid(mermaid);
+    } catch (error) {
+      console.warn("Paperclip Zero Mermaid loader failed.", error);
+    }
+  }
+
+  window.paperclipZeroSelectOrgNode = paperclipZeroSelectOrgNode;
+  void loadMermaid();
+</script>
+
+<div x-data>
+  <template x-if="$store.paperclipZero">
+    <div
+      class="paperclip-shell"
+      x-create="$store.paperclipZero.onOpen()"
+      x-destroy="$store.paperclipZero.cleanup()"
+    >
+      <div class="paperclip-header">
+        <div class="paperclip-header-copy">
+          <div class="paperclip-eyebrow">Operator Surface</div>
+          <h1>Paperclip Zero</h1>
+          <p>
+            Run Agent Zero work through a dense, compact Paperclip Zero operator dashboard.
+          </p>
+        </div>
+        <div class="paperclip-header-actions">
+          <button
+            class="paperclip-button paperclip-button-secondary"
+            @click="$store.paperclipZero.loadState()"
+          >
+            Refresh
+          </button>
+          <button
+            class="paperclip-button"
+            @click="$store.paperclipZero.resetWorkItemForm(); $store.paperclipZero.selectTab('queue')"
+          >
+            New Work
+          </button>
+        </div>
+      </div>
+
+      <div class="paperclip-tabs">
+        <template
+          x-for="tab in ['overview', 'employees', 'org', 'queue', 'runs', 'approvals', 'governance', 'budgets', 'adapters']"
+          :key="tab"
+        >
+          <button
+            class="paperclip-tab"
+            :class="{ 'is-active': $store.paperclipZero.tab === tab }"
+            @click="$store.paperclipZero.selectTab(tab)"
+            x-text="tab.charAt(0).toUpperCase() + tab.slice(1)"
+          ></button>
+        </template>
+      </div>
+
+      <div class="paperclip-summary-grid">
+        <div class="paperclip-card summary-card">
+          <span class="summary-label">Employees</span>
+          <strong x-text="$store.paperclipZero.summary.employee_count"></strong>
+          <span
+            class="summary-meta"
+            x-text="`${$store.paperclipZero.summary.active_employee_count} active`"
+          ></span>
+        </div>
+        <div class="paperclip-card summary-card">
+          <span class="summary-label">Open Queue</span>
+          <strong x-text="$store.paperclipZero.summary.open_work_count"></strong>
+          <span
+            class="summary-meta"
+            x-text="`${$store.paperclipZero.summary.blocked_work_count} blocked`"
+          ></span>
+        </div>
+        <div class="paperclip-card summary-card">
+          <span class="summary-label">Pending Board</span>
+          <strong x-text="$store.paperclipZero.pendingApprovals.length"></strong>
+          <span class="summary-meta">approvals waiting</span>
+        </div>
+        <div class="paperclip-card summary-card">
+          <span class="summary-label">Running</span>
+          <strong x-text="$store.paperclipZero.summary.running_count"></strong>
+          <span class="summary-meta">live run snapshots</span>
+        </div>
+        <div class="paperclip-card summary-card">
+          <span class="summary-label">Spend</span>
+          <strong
+            x-text="$store.paperclipZero.formatBudgetValue($store.paperclipZero.budgetSummary.total_billed_cents)"
+          ></strong>
+          <span
+            class="summary-meta"
+            x-text="`${$store.paperclipZero.budgetSummary.states.hard_stop || 0} hard stops`"
+          ></span>
+        </div>
+      </div>
+
+      <template x-if="$store.paperclipZero.tab === 'overview'">
+        <div class="paperclip-overview-grid">
+          <div class="paperclip-card">
+            <div class="card-title-row">
+              <h2>Board Queue</h2>
+              <span class="card-kicker">approvals</span>
+            </div>
+            <div class="paperclip-list">
+              <template x-if="$store.paperclipZero.pendingApprovals.length === 0">
+                <div class="paperclip-empty">No approvals are waiting on the board.</div>
+              </template>
+              <template
+                x-for="approval in $store.paperclipZero.pendingApprovals.slice(0, 4)"
+                :key="approval.id"
+              >
+                <div class="paperclip-row">
+                  <div>
+                    <div
+                      class="row-title"
+                      x-text="$store.paperclipZero.approvalTitle(approval)"
+                    ></div>
+                    <div class="row-meta">
+                      <span class="paperclip-pill paperclip-status-queued">pending</span>
+                      <span x-text="approval.created_at || 'Awaiting review'"></span>
+                    </div>
+                    <div
+                      class="row-subtle"
+                      x-text="$store.paperclipZero.approvalSummary(approval)"
+                    ></div>
+                  </div>
+                  <button
+                    class="paperclip-link-button"
+                    @click="$store.paperclipZero.selectTab('approvals')"
+                  >
+                    Review
+                  </button>
+                </div>
+              </template>
+            </div>
+          </div>
+
+          <div class="paperclip-card">
+            <div class="card-title-row">
+              <h2>Recent Work</h2>
+              <span class="card-kicker">queue</span>
+            </div>
+            <div class="paperclip-list">
+              <template x-if="$store.paperclipZero.workItems.length === 0">
+                <div class="paperclip-empty">No work items yet.</div>
+              </template>
+              <template
+                x-for="item in $store.paperclipZero.workItems.slice(0, 6)"
+                :key="item.id"
+              >
+                <div class="paperclip-row">
+                  <div>
+                    <div class="row-title" x-text="item.title"></div>
+                    <div class="row-meta">
+                      <span
+                        class="paperclip-pill"
+                        :class="$store.paperclipZero.statusClass(item.status)"
+                        x-text="item.status"
+                      ></span>
+                      <span
+                        class="paperclip-pill"
+                        :class="$store.paperclipZero.priorityClass(item.priority)"
+                        x-text="item.priority"
+                      ></span>
+                    </div>
+                    <div
+                      class="row-subtle"
+                      x-text="item.last_result_summary || item.description || 'No description yet.'"
+                    ></div>
+                  </div>
+                  <button
+                    class="paperclip-link-button"
+                    @click="$store.paperclipZero.editWorkItem(item)"
+                  >
+                    Edit
+                  </button>
+                </div>
+              </template>
+            </div>
+          </div>
+
+          <div class="paperclip-card">
+            <div class="card-title-row">
+              <h2>Active Roster</h2>
+              <span class="card-kicker">employees</span>
+            </div>
+            <div class="paperclip-list">
+              <template x-if="$store.paperclipZero.employees.length === 0">
+                <div class="paperclip-empty">No employees configured.</div>
+              </template>
+              <template
+                x-for="employee in $store.paperclipZero.employees.slice(0, 5)"
+                :key="employee.id"
+              >
+                <div class="paperclip-row">
+                  <div>
+                    <div class="row-title" x-text="employee.name"></div>
+                    <div class="row-meta">
+                      <span class="paperclip-pill" x-text="employee.role"></span>
+                      <span
+                        class="paperclip-pill"
+                        :class="$store.paperclipZero.employeeStatusClass(employee)"
+                        x-text="$store.paperclipZero.employeeStatusLabel(employee)"
+                      ></span>
+                    </div>
+                    <div class="row-subtle">
+                      <span x-text="$store.paperclipZero.employeeProjectLabel(employee)"></span>
+                      <span> • </span>
+                      <span x-text="$store.paperclipZero.employeeProfileLabel(employee)"></span>
+                    </div>
+                  </div>
+                  <button
+                    class="paperclip-link-button"
+                    @click="$store.paperclipZero.editEmployee(employee)"
+                  >
+                    Configure
+                  </button>
+                </div>
+              </template>
+            </div>
+          </div>
+
+          <div class="paperclip-card">
+            <div class="card-title-row">
+              <h2>Execution Defaults</h2>
+              <span class="card-kicker">settings</span>
+            </div>
+            <label class="paperclip-field">
+              <span>Default system prompt</span>
+              <textarea
+                rows="5"
+                x-model="$store.paperclipZero.settings.default_system_prompt"
+              ></textarea>
+            </label>
+            <label class="paperclip-field">
+              <span>Default project</span>
+              <input
+                type="text"
+                x-model="$store.paperclipZero.settings.default_project_name"
+                placeholder="Optional default project"
+              />
+            </label>
+            <button class="paperclip-button" @click="$store.paperclipZero.saveSettings()">
+              Save Defaults
+            </button>
+            <div class="paperclip-note">
+              Agents and adapters execute elsewhere and phone home here. Paperclip Zero is the
+              control plane that applies governance, budgets, and approvals across those runtimes.
+            </div>
+          </div>
+        </div>
+      </template>
+
+      <template x-if="$store.paperclipZero.tab === 'employees'">
+        <div class="paperclip-grid two-up">
+          <div class="paperclip-card">
+            <div class="card-title-row">
+              <div>
+                <h2>Employee Roster</h2>
+                <p class="card-copy">
+                  Configure operating roles, reporting lines, and the Agent Zero mapping for
+                  each employee.
+                </p>
+              </div>
+              <button
+                class="paperclip-link-button"
+                @click="$store.paperclipZero.resetEmployeeForm()"
+              >
+                New
+              </button>
+            </div>
+
+            <div class="paperclip-list roster-list">
+              <template x-if="$store.paperclipZero.employees.length === 0">
+                <div class="paperclip-empty">
+                  Create the first employee to start operating the control room.
+                </div>
+              </template>
+
+              <template x-for="employee in $store.paperclipZero.employees" :key="employee.id">
+                <article class="paperclip-employee-card">
+                  <div class="employee-card-top">
+                    <div>
+                      <div class="row-title" x-text="employee.name"></div>
+                      <div class="row-meta">
+                        <span class="paperclip-pill" x-text="employee.role"></span>
+                        <span
+                          class="paperclip-pill"
+                          :class="$store.paperclipZero.employeeStatusClass(employee)"
+                          x-text="$store.paperclipZero.employeeStatusLabel(employee)"
+                        ></span>
+                      </div>
+                    </div>
+                    <div class="employee-signal">
+                      <span>Reports</span>
+                      <strong x-text="$store.paperclipZero.directReports(employee.id).length"></strong>
+                    </div>
+                  </div>
+
+                  <div class="employee-attribute-grid">
+                    <div class="employee-attribute">
+                      <span>Manager</span>
+                      <strong
+                        x-text="employee.reports_to ? $store.paperclipZero.employeeName(employee.reports_to) : 'Top level'"
+                      ></strong>
+                    </div>
+                    <div class="employee-attribute">
+                      <span>Project</span>
+                      <strong x-text="$store.paperclipZero.employeeProjectLabel(employee)"></strong>
+                    </div>
+                    <div class="employee-attribute">
+                      <span>Agent Profile</span>
+                      <strong x-text="$store.paperclipZero.employeeProfileLabel(employee)"></strong>
+                    </div>
+                    <div class="employee-attribute">
+                      <span>Last Run</span>
+                      <strong x-text="employee.last_run_at || 'No runs yet'"></strong>
+                    </div>
+                  </div>
+
+                  <div
+                    class="row-subtle"
+                    x-text="employee.last_result_summary || employee.default_prompt || 'No prompt configured yet.'"
+                  ></div>
+
+                  <div class="row-actions employee-actions">
+                    <button
+                      class="paperclip-link-button"
+                      @click="$store.paperclipZero.invokeEmployee(employee)"
+                    >
+                      Invoke
+                    </button>
+                    <button
+                      class="paperclip-link-button"
+                      @click="$store.paperclipZero.toggleEmployeePause(employee)"
+                      x-text="employee.paused ? 'Resume' : 'Pause'"
+                    ></button>
+                    <button
+                      class="paperclip-link-button"
+                      @click="$store.paperclipZero.editEmployee(employee)"
+                    >
+                      Edit
+                    </button>
+                    <button
+                      class="paperclip-link-button paperclip-link-button-danger"
+                      @click="$store.paperclipZero.deleteEmployee(employee)"
+                    >
+                      Delete
+                    </button>
+                  </div>
+                </article>
+              </template>
+            </div>
+          </div>
+
+          <div class="paperclip-card">
+            <div class="card-title-row">
+              <div>
+                <h2
+                  x-text="$store.paperclipZero.selectedEmployeeId ? 'Employee Mapping' : 'New Employee'"
+                ></h2>
+                <p class="card-copy">
+                  New hires route through board approval automatically. Existing employees update
+                  immediately.
+                </p>
+              </div>
+              <span class="card-kicker">mapping</span>
+            </div>
+
+            <div class="paperclip-form-grid">
+              <label class="paperclip-field">
+                <span>Name</span>
+                <input type="text" x-model="$store.paperclipZero.employeeForm.name" />
+              </label>
+
+              <label class="paperclip-field">
+                <span>Role</span>
+                <select x-model="$store.paperclipZero.employeeForm.role">
+                  <template x-for="role in $store.paperclipZero.roleOptions" :key="role">
+                    <option :value="role" x-text="role"></option>
+                  </template>
+                </select>
+              </label>
+
+              <label class="paperclip-field">
+                <span>Reports To</span>
+                <select x-model="$store.paperclipZero.employeeForm.reports_to">
+                  <option value="">None</option>
+                  <template x-for="option in $store.paperclipZero.reportOptions" :key="option.value">
+                    <option :value="option.value" x-text="option.label"></option>
+                  </template>
+                </select>
+              </label>
+
+              <label class="paperclip-field">
+                <span>Project</span>
+                <select x-model="$store.paperclipZero.employeeForm.project_name">
+                  <option value="">None</option>
+                  <template
+                    x-for="option in $store.paperclipZero.projectOptions"
+                    :key="option.value"
+                  >
+                    <option :value="option.value" x-text="option.label"></option>
+                  </template>
+                </select>
+              </label>
+
+              <label class="paperclip-field">
+                <span>Agent Profile</span>
+                <select x-model="$store.paperclipZero.employeeForm.agent_profile">
+                  <template
+                    x-for="option in $store.paperclipZero.agentProfileOptions"
+                    :key="option.value"
+                  >
+                    <option :value="option.value" x-text="option.label"></option>
+                  </template>
+                </select>
+              </label>
+
+              <div class="paperclip-toggle-grid">
+                <label class="paperclip-inline-toggle paperclip-inline-toggle-card">
+                  <input type="checkbox" x-model="$store.paperclipZero.employeeForm.enabled" />
+                  <span>Employee enabled</span>
+                </label>
+                <label class="paperclip-inline-toggle paperclip-inline-toggle-card">
+                  <input type="checkbox" x-model="$store.paperclipZero.employeeForm.paused" />
+                  <span>Start paused</span>
+                </label>
+              </div>
+
+              <label class="paperclip-field paperclip-field-wide">
+                <span>Default Prompt</span>
+                <textarea
+                  rows="5"
+                  x-model="$store.paperclipZero.employeeForm.default_prompt"
+                ></textarea>
+              </label>
+            </div>
+
+            <div class="paperclip-divider"></div>
+
+            <div class="card-title-row compact">
+              <div>
+                <h3>Schedule</h3>
+                <p class="card-copy">Enable a recurring scheduler task for heartbeat-style runs.</p>
+              </div>
+              <label class="paperclip-inline-toggle">
+                <input
+                  type="checkbox"
+                  x-model="$store.paperclipZero.employeeForm.schedule.enabled"
+                />
+                <span>Recurring</span>
+              </label>
+            </div>
+
+            <div class="paperclip-form-grid schedule-grid">
+              <label class="paperclip-field">
+                <span>Minute</span>
+                <input type="text" x-model="$store.paperclipZero.employeeForm.schedule.minute" />
+              </label>
+              <label class="paperclip-field">
+                <span>Hour</span>
+                <input type="text" x-model="$store.paperclipZero.employeeForm.schedule.hour" />
+              </label>
+              <label class="paperclip-field">
+                <span>Day</span>
+                <input type="text" x-model="$store.paperclipZero.employeeForm.schedule.day" />
+              </label>
+              <label class="paperclip-field">
+                <span>Month</span>
+                <input type="text" x-model="$store.paperclipZero.employeeForm.schedule.month" />
+              </label>
+              <label class="paperclip-field">
+                <span>Weekday</span>
+                <input
+                  type="text"
+                  x-model="$store.paperclipZero.employeeForm.schedule.weekday"
+                />
+              </label>
+              <label class="paperclip-field">
+                <span>Timezone</span>
+                <input
+                  type="text"
+                  x-model="$store.paperclipZero.employeeForm.schedule.timezone"
+                />
+              </label>
+            </div>
+
+            <div class="paperclip-actions">
+              <template x-if="$store.paperclipZero.selectedEmployeeId">
+                <button
+                  class="paperclip-button paperclip-button-danger"
+                  @click="$store.paperclipZero.deleteSelectedEmployee()"
+                >
+                  Delete Employee
+                </button>
+              </template>
+              <button
+                class="paperclip-button paperclip-button-secondary"
+                @click="$store.paperclipZero.resetEmployeeForm()"
+              >
+                Reset
+              </button>
+              <button class="paperclip-button" @click="$store.paperclipZero.saveEmployee()">
+                Save Employee
+              </button>
+            </div>
+          </div>
+        </div>
+      </template>
+
+      <template x-if="$store.paperclipZero.tab === 'org'">
+        <div class="paperclip-grid org-map-layout org-layout-frame">
+          <div class="paperclip-card org-map-card">
+            <div class="card-title-row">
+              <div>
+                <h2>Org Map</h2>
+                <p class="card-copy">
+                  Mermaid renders the reporting structure at a glance while the control room keeps
+                  the operator detail in view.
+                </p>
+              </div>
+              <span class="card-kicker">reporting lines</span>
+            </div>
+
+            <div class="paperclip-note org-map-note">
+              Click any node in the diagram to focus it and inspect the linked operator details.
+            </div>
+
+            <div
+              class="paperclip-mermaid-shell org-pane-scroll org-diagram-pane"
+              x-effect="$store.paperclipZero.orgDiagramVersion; $nextTick(() => $store.paperclipZero.renderOrgDiagram())"
+            >
+              <div class="paperclip-mermaid-stage" data-paperclip-org-diagram></div>
+            </div>
+          </div>
+
+          <div class="paperclip-card org-detail-card">
+            <div class="card-title-row">
+              <div>
+                <h2>Selected Operator</h2>
+                <p class="card-copy">
+                  Review the operator mapping, active status, and reporting neighbors for the
+                  current focus node.
+                </p>
+              </div>
+              <span class="card-kicker">org detail</span>
+            </div>
+
+              <template x-if="$store.paperclipZero.selectedOrgEmployee">
+              <div class="org-pane-scroll">
+                <div class="paperclip-run-detail org-detail-panel">
+                  <div class="employee-card-top">
+                    <div>
+                      <div
+                        class="row-title"
+                        x-text="$store.paperclipZero.selectedOrgEmployee.name"
+                      ></div>
+                      <div class="row-meta">
+                        <span
+                          class="paperclip-pill"
+                          x-text="$store.paperclipZero.selectedOrgEmployee.role"
+                        ></span>
+                        <span
+                          class="paperclip-pill"
+                          :class="$store.paperclipZero.employeeStatusClass($store.paperclipZero.selectedOrgEmployee)"
+                          x-text="$store.paperclipZero.employeeStatusLabel($store.paperclipZero.selectedOrgEmployee)"
+                        ></span>
+                      </div>
+                    </div>
+                    <div class="employee-signal">
+                      <span>Direct Reports</span>
+                      <strong x-text="$store.paperclipZero.selectedOrgReports.length"></strong>
+                    </div>
+                  </div>
+
+                  <div class="employee-attribute-grid org-detail-grid">
+                    <div class="employee-attribute">
+                      <span>Reports To</span>
+                      <strong
+                        x-text="$store.paperclipZero.selectedOrgEmployee.reports_to ? $store.paperclipZero.employeeName($store.paperclipZero.selectedOrgEmployee.reports_to) : 'Board'"
+                      ></strong>
+                    </div>
+                    <div class="employee-attribute">
+                      <span>Project</span>
+                      <strong
+                        x-text="$store.paperclipZero.employeeProjectLabel($store.paperclipZero.selectedOrgEmployee)"
+                      ></strong>
+                    </div>
+                    <div class="employee-attribute">
+                      <span>Agent Profile</span>
+                      <strong
+                        x-text="$store.paperclipZero.employeeProfileLabel($store.paperclipZero.selectedOrgEmployee)"
+                      ></strong>
+                    </div>
+                    <div class="employee-attribute">
+                      <span>Last Run</span>
+                      <strong
+                        x-text="$store.paperclipZero.selectedOrgEmployee.last_run_at || 'No runs yet'"
+                      ></strong>
+                    </div>
+                  </div>
+
+                  <div
+                    class="row-subtle"
+                    x-text="$store.paperclipZero.selectedOrgEmployee.last_result_summary || $store.paperclipZero.selectedOrgEmployee.default_prompt || 'No prompt or run summary recorded yet.'"
+                  ></div>
+
+                  <div class="row-actions employee-actions">
+                    <button
+                      class="paperclip-link-button"
+                      @click="$store.paperclipZero.invokeEmployee($store.paperclipZero.selectedOrgEmployee)"
+                    >
+                      Invoke
+                    </button>
+                    <button
+                      class="paperclip-link-button"
+                      @click="$store.paperclipZero.toggleEmployeePause($store.paperclipZero.selectedOrgEmployee)"
+                      x-text="$store.paperclipZero.selectedOrgEmployee.paused ? 'Resume' : 'Pause'"
+                    ></button>
+                    <button
+                      class="paperclip-link-button"
+                      @click="$store.paperclipZero.editEmployee($store.paperclipZero.selectedOrgEmployee)"
+                    >
+                      Configure
+                    </button>
+                    <button
+                      class="paperclip-link-button paperclip-link-button-danger"
+                      @click="$store.paperclipZero.deleteEmployee($store.paperclipZero.selectedOrgEmployee)"
+                    >
+                      Remove Employee
+                    </button>
+                  </div>
+
+                  <div class="paperclip-divider"></div>
+
+                  <div class="card-title-row compact">
+                    <div>
+                      <h3>Direct Reports</h3>
+                      <p class="card-copy">Select a report to pivot the diagram focus.</p>
+                    </div>
+                  </div>
+
+                  <div class="org-direct-report-list">
+                    <template x-if="$store.paperclipZero.selectedOrgReports.length === 0">
+                      <div class="paperclip-empty">No direct reports.</div>
+                    </template>
+                    <template
+                      x-for="report in $store.paperclipZero.selectedOrgReports"
+                      :key="report.id"
+                    >
+                      <button
+                        class="org-direct-report-chip"
+                        @click="$store.paperclipZero.selectOrgEmployee(report.id)"
+                      >
+                        <span class="org-quick-name" x-text="report.name"></span>
+                        <span class="org-quick-meta">
+                          <span x-text="report.role"></span>
+                          <span>•</span>
+                          <span
+                            x-text="$store.paperclipZero.employeeStatusLabel(report)"
+                          ></span>
+                        </span>
+                      </button>
+                    </template>
+                  </div>
+                </div>
+              </div>
+            </template>
+
+            <template x-if="!$store.paperclipZero.selectedOrgEmployee">
+              <div class="paperclip-empty">Pick an operator to inspect the mapping.</div>
+            </template>
+          </div>
+        </div>
+      </template>
+
+      <template x-if="$store.paperclipZero.tab === 'queue'">
+        <div class="paperclip-grid two-up">
+          <div class="paperclip-card">
+            <div class="card-title-row">
+              <h2>Queue</h2>
+              <div class="row-actions">
+                <select x-model="$store.paperclipZero.queueFilter">
+                  <option value="all">All</option>
+                  <option value="todo">Todo</option>
+                  <option value="queued">Queued</option>
+                  <option value="in_progress">In Progress</option>
+                  <option value="blocked">Blocked</option>
+                  <option value="done">Done</option>
+                </select>
+                <button
+                  class="paperclip-link-button"
+                  @click="$store.paperclipZero.resetWorkItemForm()"
+                >
+                  New
+                </button>
+              </div>
+            </div>
+            <div class="paperclip-list">
+              <template x-if="$store.paperclipZero.filteredWorkItems.length === 0">
+                <div class="paperclip-empty">No matching work items.</div>
+              </template>
+              <template
+                x-for="item in $store.paperclipZero.filteredWorkItems"
+                :key="item.id"
+              >
+                <div class="paperclip-row queue-row">
+                  <div>
+                    <div class="row-title" x-text="item.title"></div>
+                    <div class="row-meta">
+                      <span
+                        class="paperclip-pill"
+                        :class="$store.paperclipZero.statusClass(item.status)"
+                        x-text="item.status"
+                      ></span>
+                      <span
+                        class="paperclip-pill"
+                        :class="$store.paperclipZero.priorityClass(item.priority)"
+                        x-text="item.priority"
+                      ></span>
+                      <span
+                        x-text="$store.paperclipZero.employeeName(item.assignee_employee_id)"
+                      ></span>
+                    </div>
+                    <div
+                      class="row-subtle"
+                      x-text="item.last_result_summary || item.description || 'No description yet.'"
+                    ></div>
+                  </div>
+                  <div class="row-actions stack">
+                    <button
+                      class="paperclip-link-button"
+                      x-show="!['blocked', 'done'].includes(item.status)"
+                      @click="$store.paperclipZero.runWorkItemAction('dispatch', item)"
+                    >
+                      Dispatch
+                    </button>
+                    <button
+                      class="paperclip-link-button"
+                      @click="$store.paperclipZero.runWorkItemAction('requeue', item)"
+                    >
+                      Requeue
+                    </button>
+                    <button
+                      class="paperclip-link-button"
+                      @click="$store.paperclipZero.runWorkItemAction('block', item, { note: item.notes || 'Blocked from Paperclip Zero.' })"
+                    >
+                      Block
+                    </button>
+                    <button
+                      class="paperclip-link-button"
+                      @click="$store.paperclipZero.runWorkItemAction('complete', item, { summary: item.last_result_summary || 'Marked complete from Paperclip Zero.' })"
+                    >
+                      Complete
+                    </button>
+                    <button
+                      class="paperclip-link-button"
+                      @click="$store.paperclipZero.editWorkItem(item)"
+                    >
+                      Edit
+                    </button>
+                    <button
+                      class="paperclip-link-button paperclip-link-button-danger"
+                      @click="$store.paperclipZero.deleteWorkItem(item)"
+                    >
+                      Delete
+                    </button>
+                  </div>
+                </div>
+              </template>
+            </div>
+          </div>
+
+          <div class="paperclip-card">
+            <div class="card-title-row">
+              <h2
+                x-text="$store.paperclipZero.workItemForm.id ? 'Edit Work Item' : 'New Work Item'"
+              ></h2>
+              <span class="card-kicker">queue item</span>
+            </div>
+            <div class="paperclip-form-grid">
+              <label class="paperclip-field paperclip-field-wide">
+                <span>Title</span>
+                <input type="text" x-model="$store.paperclipZero.workItemForm.title" />
+              </label>
+              <label class="paperclip-field paperclip-field-wide">
+                <span>Description</span>
+                <textarea
+                  rows="5"
+                  x-model="$store.paperclipZero.workItemForm.description"
+                ></textarea>
+              </label>
+              <label class="paperclip-field">
+                <span>Status</span>
+                <select x-model="$store.paperclipZero.workItemForm.status">
+                  <option value="todo">Todo</option>
+                  <option value="queued">Queued</option>
+                  <option value="in_progress">In Progress</option>
+                  <option value="blocked">Blocked</option>
+                  <option value="done">Done</option>
+                </select>
+              </label>
+              <label class="paperclip-field">
+                <span>Priority</span>
+                <select x-model="$store.paperclipZero.workItemForm.priority">
+                  <option value="critical">Critical</option>
+                  <option value="high">High</option>
+                  <option value="medium">Medium</option>
+                  <option value="low">Low</option>
+                </select>
+              </label>
+              <label class="paperclip-field">
+                <span>Assignee</span>
+                <select x-model="$store.paperclipZero.workItemForm.assignee_employee_id">
+                  <option value="">Unassigned</option>
+                  <template x-for="option in $store.paperclipZero.employeeOptions" :key="option.value">
+                    <option :value="option.value" x-text="option.label"></option>
+                  </template>
+                </select>
+              </label>
+              <label class="paperclip-field">
+                <span>Project</span>
+                <input type="text" x-model="$store.paperclipZero.workItemForm.project_name" />
+              </label>
+              <label class="paperclip-field paperclip-field-wide">
+                <span>Notes</span>
+                <textarea rows="4" x-model="$store.paperclipZero.workItemForm.notes"></textarea>
+              </label>
+            </div>
+            <div class="paperclip-actions">
+              <button
+                class="paperclip-button paperclip-button-secondary"
+                @click="$store.paperclipZero.resetWorkItemForm()"
+              >
+                Reset
+              </button>
+              <button class="paperclip-button" @click="$store.paperclipZero.saveWorkItem()">
+                Save Work Item
+              </button>
+            </div>
+          </div>
+        </div>
+      </template>
+
+      <template x-if="$store.paperclipZero.tab === 'runs'">
+        <div class="paperclip-grid two-up">
+          <div class="paperclip-card">
+            <div class="card-title-row">
+              <h2>Runs</h2>
+              <span class="card-kicker">history</span>
+            </div>
+            <div class="paperclip-list">
+              <template x-if="$store.paperclipZero.runs.length === 0">
+                <div class="paperclip-empty">No runs captured yet.</div>
+              </template>
+              <template x-for="run in $store.paperclipZero.runs" :key="run.id">
+                <div class="paperclip-row">
+                  <div>
+                    <div class="row-title" x-text="run.summary || run.state"></div>
+                    <div class="row-meta">
+                      <span
+                        class="paperclip-pill"
+                        :class="$store.paperclipZero.statusClass(run.state)"
+                        x-text="run.state"
+                      ></span>
+                      <span x-text="run.started_at || 'Pending'"></span>
+                    </div>
+                  </div>
+                  <button
+                    class="paperclip-link-button"
+                    @click="$store.paperclipZero.loadRun(run.id)"
+                  >
+                    Inspect
+                  </button>
+                </div>
+              </template>
+            </div>
+          </div>
+
+          <div class="paperclip-card">
+            <div class="card-title-row">
+              <h2>Run Detail</h2>
+              <span class="card-kicker">linked task</span>
+            </div>
+            <template x-if="$store.paperclipZero.selectedRun">
+              <div class="paperclip-run-detail">
+                <div class="detail-row">
+                  <span>State</span>
+                  <strong x-text="$store.paperclipZero.selectedRun.state"></strong>
+                </div>
+                <div class="detail-row">
+                  <span>Summary</span>
+                  <strong x-text="$store.paperclipZero.selectedRun.summary || 'None'"></strong>
+                </div>
+                <div class="detail-row">
+                  <span>Started</span>
+                  <strong
+                    x-text="$store.paperclipZero.selectedRun.started_at || 'Unknown'"
+                  ></strong>
+                </div>
+                <div class="detail-row">
+                  <span>Finished</span>
+                  <strong
+                    x-text="$store.paperclipZero.selectedRun.finished_at || 'Pending'"
+                  ></strong>
+                </div>
+                <div class="detail-row">
+                  <span>Context</span>
+                  <strong
+                    x-text="$store.paperclipZero.selectedRun.context_id || 'None'"
+                  ></strong>
+                </div>
+                <div class="detail-row">
+                  <span>Source</span>
+                  <strong x-text="$store.paperclipZero.selectedRun.source_type || 'local_scheduler'"></strong>
+                </div>
+                <div class="detail-row">
+                  <span>Task</span>
+                  <strong x-text="$store.paperclipZero.selectedRun.scheduler_task_id"></strong>
+                </div>
+                <div class="detail-row">
+                  <span>Error</span>
+                  <strong
+                    x-text="$store.paperclipZero.selectedRun.error_excerpt || 'None'"
+                  ></strong>
+                </div>
+                <div
+                  class="paperclip-actions"
+                  x-show="$store.paperclipZero.selectedRun.source_type !== 'external_adapter'"
+                >
+                  <button
+                    class="paperclip-button paperclip-button-secondary"
+                    @click="$store.paperclipZero.openSchedulerTask($store.paperclipZero.selectedRun.scheduler_task_id)"
+                  >
+                    Open Scheduler Task
+                  </button>
+                </div>
+              </div>
+            </template>
+            <template x-if="!$store.paperclipZero.selectedRun">
+              <div class="paperclip-empty">Pick a run to inspect it.</div>
+            </template>
+          </div>
+        </div>
+      </template>
+
+      <template x-if="$store.paperclipZero.tab === 'approvals'">
+        <div class="paperclip-grid two-up">
+          <div class="paperclip-card">
+            <div class="card-title-row">
+              <div>
+                <h2>Pending Approvals</h2>
+                <p class="card-copy">
+                  Requests land here before they can affect the org or execution surface.
+                </p>
+              </div>
+              <span class="card-kicker">board review</span>
+            </div>
+
+            <div class="paperclip-list">
+              <template x-if="$store.paperclipZero.pendingApprovals.length === 0">
+                <div class="paperclip-empty">Nothing is waiting for approval.</div>
+              </template>
+
+              <template
+                x-for="approval in $store.paperclipZero.pendingApprovals"
+                :key="approval.id"
+              >
+                <article class="paperclip-employee-card approval-card">
+                  <div class="employee-card-top">
+                    <div>
+                      <div
+                        class="row-title"
+                        x-text="$store.paperclipZero.approvalTitle(approval)"
+                      ></div>
+                      <div class="row-meta">
+                        <span class="paperclip-pill paperclip-status-queued">pending</span>
+                        <span x-text="approval.type"></span>
+                      </div>
+                    </div>
+                    <div class="employee-signal">
+                      <span>Requested</span>
+                      <strong x-text="approval.created_at || 'now'"></strong>
+                    </div>
+                  </div>
+
+                  <div
+                    class="row-subtle"
+                    x-text="$store.paperclipZero.approvalSummary(approval)"
+                  ></div>
+
+                  <div class="employee-attribute-grid">
+                    <div class="employee-attribute">
+                      <span>Name</span>
+                      <strong x-text="approval.payload?.name || 'New Employee'"></strong>
+                    </div>
+                    <div class="employee-attribute">
+                      <span>Role</span>
+                      <strong x-text="approval.payload?.role || 'general'"></strong>
+                    </div>
+                    <div class="employee-attribute">
+                      <span>Project</span>
+                      <strong x-text="approval.payload?.project_name || 'None'"></strong>
+                    </div>
+                    <div class="employee-attribute">
+                      <span>Agent Profile</span>
+                      <strong x-text="approval.payload?.agent_profile || 'agent0'"></strong>
+                    </div>
+                  </div>
+
+                  <div class="row-actions employee-actions">
+                    <button
+                      class="paperclip-button paperclip-button-compact"
+                      @click="$store.paperclipZero.approveApproval(approval)"
+                    >
+                      Approve
+                    </button>
+                    <button
+                      class="paperclip-button paperclip-button-secondary paperclip-button-compact"
+                      @click="$store.paperclipZero.rejectApproval(approval)"
+                    >
+                      Reject
+                    </button>
+                  </div>
+                </article>
+              </template>
+            </div>
+          </div>
+
+          <div class="paperclip-card">
+            <div class="card-title-row">
+              <div>
+                <h2>Resolved Requests</h2>
+                <p class="card-copy">
+                  Recent board decisions stay visible for auditability and follow-up.
+                </p>
+              </div>
+              <span class="card-kicker">history</span>
+            </div>
+
+            <div class="paperclip-list">
+              <template x-if="$store.paperclipZero.resolvedApprovals.length === 0">
+                <div class="paperclip-empty">No resolved requests yet.</div>
+              </template>
+
+              <template
+                x-for="approval in $store.paperclipZero.resolvedApprovals"
+                :key="approval.id"
+              >
+                <div class="paperclip-row">
+                  <div>
+                    <div
+                      class="row-title"
+                      x-text="$store.paperclipZero.approvalTitle(approval)"
+                    ></div>
+                    <div class="row-meta">
+                      <span
+                        class="paperclip-pill"
+                        :class="$store.paperclipZero.statusClass(approval.status === 'approved' ? 'done' : 'blocked')"
+                        x-text="approval.status"
+                      ></span>
+                      <span x-text="approval.resolved_at || approval.updated_at || 'Pending'"></span>
+                    </div>
+                    <div
+                      class="row-subtle"
+                      x-text="approval.resolution_note || $store.paperclipZero.approvalSummary(approval)"
+                    ></div>
+                  </div>
+                </div>
+              </template>
+            </div>
+          </div>
+        </div>
+      </template>
+
+      <template x-if="$store.paperclipZero.tab === 'governance'">
+        <div class="paperclip-grid two-up">
+          <div class="paperclip-card">
+            <div class="card-title-row">
+              <div>
+                <h2>Governance Rules</h2>
+                <p class="card-copy">
+                  Rules decide whether actions are allowed, denied, or escalated for approval.
+                </p>
+              </div>
+              <button
+                class="paperclip-link-button"
+                @click="$store.paperclipZero.resetGovernanceForm()"
+              >
+                New Rule
+              </button>
+            </div>
+
+            <div class="paperclip-list">
+              <template x-for="rule in $store.paperclipZero.governanceRules" :key="rule.id">
+                <article class="paperclip-employee-card">
+                  <div class="employee-card-top">
+                    <div>
+                      <div
+                        class="row-title"
+                        x-text="$store.paperclipZero.governanceActionLabel(rule.action)"
+                      ></div>
+                      <div class="row-meta">
+                        <span
+                          class="paperclip-pill"
+                          :class="$store.paperclipZero.statusClass(rule.effect === 'deny' ? 'blocked' : rule.effect === 'allow' ? 'done' : 'queued')"
+                          x-text="$store.paperclipZero.governanceEffectLabel(rule.effect)"
+                        ></span>
+                        <span x-text="$store.paperclipZero.governanceScopeLabel(rule)"></span>
+                      </div>
+                    </div>
+                    <div class="employee-signal">
+                      <span>Updated</span>
+                      <strong x-text="rule.updated_at || rule.created_at || 'now'"></strong>
+                    </div>
+                  </div>
+
+                  <div class="row-subtle">
+                    <span>Action </span>
+                    <strong x-text="$store.paperclipZero.governanceActionLabel(rule.action)"></strong>
+                    <span> is currently configured to </span>
+                    <strong x-text="$store.paperclipZero.governanceEffectLabel(rule.effect)"></strong>
+                    <span> at the </span>
+                    <strong x-text="$store.paperclipZero.governanceScopeLabel(rule)"></strong>
+                    <span> scope.</span>
+                  </div>
+
+                  <div class="row-actions employee-actions">
+                    <button
+                      class="paperclip-link-button"
+                      @click="$store.paperclipZero.editGovernanceRule(rule)"
+                    >
+                      Edit
+                    </button>
+                    <button
+                      class="paperclip-link-button paperclip-link-button-danger"
+                      @click="$store.paperclipZero.deleteGovernanceRule(rule)"
+                    >
+                      Delete
+                    </button>
+                  </div>
+                </article>
+              </template>
+            </div>
+          </div>
+
+          <div class="paperclip-card">
+            <div class="card-title-row">
+              <div>
+                <h2
+                  x-text="$store.paperclipZero.selectedGovernanceRuleId ? 'Edit Rule' : 'New Rule'"
+                ></h2>
+                <p class="card-copy">
+                  Start global, then narrow rules by project or employee when the operating model
+                  becomes stricter.
+                </p>
+              </div>
+              <span class="card-kicker">board policy</span>
+            </div>
+
+            <div class="paperclip-form-grid">
+              <label class="paperclip-field">
+                <span>Action</span>
+                <select x-model="$store.paperclipZero.governanceForm.action">
+                  <template
+                    x-for="option in $store.paperclipZero.governanceActionOptions"
+                    :key="option.value"
+                  >
+                    <option :value="option.value" x-text="option.label"></option>
+                  </template>
+                </select>
+              </label>
+
+              <label class="paperclip-field">
+                <span>Effect</span>
+                <select x-model="$store.paperclipZero.governanceForm.effect">
+                  <template
+                    x-for="option in $store.paperclipZero.governanceEffectOptions"
+                    :key="option.value"
+                  >
+                    <option :value="option.value" x-text="option.label"></option>
+                  </template>
+                </select>
+              </label>
+
+              <label class="paperclip-field">
+                <span>Scope Type</span>
+                <select x-model="$store.paperclipZero.governanceForm.scope_type">
+                  <template
+                    x-for="option in $store.paperclipZero.governanceScopeOptions"
+                    :key="option.value"
+                  >
+                    <option :value="option.value" x-text="option.label"></option>
+                  </template>
+                </select>
+              </label>
+
+              <label class="paperclip-field">
+                <span>Scope Id</span>
+                <input
+                  type="text"
+                  x-model="$store.paperclipZero.governanceForm.scope_id"
+                  placeholder="Optional project or employee id"
+                />
+              </label>
+            </div>
+
+            <div class="paperclip-note">
+              The default Phase 2A rule requires approval for new employee creation. Additional
+              rules can prepare the plugin for later budget gates, board governance, and adapter
+              permissions.
+            </div>
+
+            <div class="paperclip-actions">
+              <button
+                class="paperclip-button paperclip-button-secondary"
+                @click="$store.paperclipZero.resetGovernanceForm()"
+              >
+                Reset
+              </button>
+              <button
+                class="paperclip-button"
+                @click="$store.paperclipZero.saveGovernanceRule()"
+              >
+                Save Rule
+              </button>
+            </div>
+          </div>
+        </div>
+      </template>
+
+      <template x-if="$store.paperclipZero.tab === 'budgets'">
+        <div class="paperclip-grid two-up">
+          <div class="paperclip-card">
+            <div class="card-title-row">
+              <div>
+                <h2>Budget Policies</h2>
+                <p class="card-copy">
+                  Agents and adapters execute elsewhere and phone home here. Paperclip Zero enforces
+                  budget policy at the control-plane layer before more work is orchestrated.
+                </p>
+              </div>
+              <button
+                class="paperclip-link-button"
+                @click="$store.paperclipZero.resetBudgetPolicyForm()"
+              >
+                New Policy
+              </button>
+            </div>
+
+            <div class="paperclip-list">
+              <template x-if="$store.paperclipZero.budgetPolicies.length === 0">
+                <div class="paperclip-empty">No budget policies configured yet.</div>
+              </template>
+
+              <template x-for="policy in $store.paperclipZero.budgetSummary.policies" :key="policy.id">
+                <article class="paperclip-employee-card">
+                  <div class="employee-card-top">
+                    <div>
+                      <div class="row-title">
+                        <span x-text="policy.scope_type"></span>
+                        <span x-show="policy.scope_id"> • </span>
+                        <span x-text="policy.scope_id || 'global control plane'"></span>
+                      </div>
+                      <div class="row-meta">
+                        <span
+                          class="paperclip-pill"
+                          :class="$store.paperclipZero.budgetStateClass(policy.state)"
+                          x-text="$store.paperclipZero.budgetStateLabel(policy.state)"
+                        ></span>
+                        <span x-text="policy.metric"></span>
+                        <span x-text="policy.window"></span>
+                      </div>
+                    </div>
+                    <div class="employee-signal">
+                      <span>Remaining</span>
+                      <strong x-text="$store.paperclipZero.formatBudgetValue(policy.remaining, policy.metric)"></strong>
+                    </div>
+                  </div>
+
+                  <div class="employee-attribute-grid">
+                    <div class="employee-attribute">
+                      <span>Spent</span>
+                      <strong x-text="$store.paperclipZero.formatBudgetValue(policy.spent, policy.metric)"></strong>
+                    </div>
+                    <div class="employee-attribute">
+                      <span>Limit</span>
+                      <strong x-text="$store.paperclipZero.formatBudgetValue(policy.limit, policy.metric)"></strong>
+                    </div>
+                    <div class="employee-attribute">
+                      <span>Soft Threshold</span>
+                      <strong x-text="`${Math.round((policy.soft_threshold || 0) * 100)}%`"></strong>
+                    </div>
+                    <div class="employee-attribute">
+                      <span>Hard Threshold</span>
+                      <strong x-text="`${Math.round((policy.hard_threshold || 0) * 100)}%`"></strong>
+                    </div>
+                  </div>
+
+                  <div class="row-actions employee-actions">
+                    <button
+                      class="paperclip-link-button"
+                      @click="$store.paperclipZero.editBudgetPolicy(policy)"
+                    >
+                      Edit
+                    </button>
+                    <button
+                      class="paperclip-link-button paperclip-link-button-danger"
+                      @click="$store.paperclipZero.deleteBudgetPolicy(policy)"
+                    >
+                      Delete
+                    </button>
+                  </div>
+                </article>
+              </template>
+            </div>
+          </div>
+
+          <div class="paperclip-card">
+            <div class="card-title-row">
+              <div>
+                <h2
+                  x-text="$store.paperclipZero.selectedBudgetPolicyId ? 'Edit Budget Policy' : 'New Budget Policy'"
+                ></h2>
+                <p class="card-copy">
+                  Hard stops block new orchestration and create an explicit override approval path.
+                </p>
+              </div>
+              <span class="card-kicker">spend controls</span>
+            </div>
+
+            <div class="paperclip-form-grid">
+              <label class="paperclip-field">
+                <span>Scope Type</span>
+                <select x-model="$store.paperclipZero.budgetPolicyForm.scope_type">
+                  <template
+                    x-for="option in $store.paperclipZero.budgetScopeOptions"
+                    :key="option.value"
+                  >
+                    <option :value="option.value" x-text="option.label"></option>
+                  </template>
+                </select>
+              </label>
+
+              <label class="paperclip-field">
+                <span>Scope Id</span>
+                <input
+                  type="text"
+                  x-model="$store.paperclipZero.budgetPolicyForm.scope_id"
+                  placeholder="Optional project, employee, or work item id"
+                />
+              </label>
+
+              <label class="paperclip-field">
+                <span>Metric</span>
+                <select x-model="$store.paperclipZero.budgetPolicyForm.metric">
+                  <template
+                    x-for="option in $store.paperclipZero.budgetMetricOptions"
+                    :key="option.value"
+                  >
+                    <option :value="option.value" x-text="option.label"></option>
+                  </template>
+                </select>
+              </label>
+
+              <label class="paperclip-field">
+                <span>Window</span>
+                <select x-model="$store.paperclipZero.budgetPolicyForm.window">
+                  <template
+                    x-for="option in $store.paperclipZero.budgetWindowOptions"
+                    :key="option.value"
+                  >
+                    <option :value="option.value" x-text="option.label"></option>
+                  </template>
+                </select>
+              </label>
+
+              <label class="paperclip-field">
+                <span>Limit</span>
+                <input type="number" x-model="$store.paperclipZero.budgetPolicyForm.limit" />
+              </label>
+
+              <label class="paperclip-field">
+                <span>Soft Threshold</span>
+                <input type="number" step="0.05" x-model="$store.paperclipZero.budgetPolicyForm.soft_threshold" />
+              </label>
+
+              <label class="paperclip-field">
+                <span>Hard Threshold</span>
+                <input type="number" step="0.05" x-model="$store.paperclipZero.budgetPolicyForm.hard_threshold" />
+              </label>
+
+              <div class="paperclip-toggle-grid">
+                <label class="paperclip-inline-toggle paperclip-inline-toggle-card">
+                  <input type="checkbox" x-model="$store.paperclipZero.budgetPolicyForm.enabled" />
+                  <span>Policy enabled</span>
+                </label>
+                <label class="paperclip-inline-toggle paperclip-inline-toggle-card">
+                  <input type="checkbox" x-model="$store.paperclipZero.budgetPolicyForm.pause_on_hard_stop" />
+                  <span>Pause on hard stop</span>
+                </label>
+                <label class="paperclip-inline-toggle paperclip-inline-toggle-card">
+                  <input type="checkbox" x-model="$store.paperclipZero.budgetPolicyForm.notify_on_soft_stop" />
+                  <span>Notify on soft warning</span>
+                </label>
+              </div>
+            </div>
+
+            <div class="paperclip-divider"></div>
+
+            <div class="card-title-row">
+              <div>
+                <h3>Recent Phone-Home Events</h3>
+                <p class="card-copy">
+                  These are spend reports submitted by local schedulers, adapters, or external agent
+                  runtimes through the reporting API.
+                </p>
+              </div>
+              <span class="card-kicker">ledger</span>
+            </div>
+
+            <div class="paperclip-list">
+              <template x-if="$store.paperclipZero.recentCostLedger.length === 0">
+                <div class="paperclip-empty">No spend events reported yet.</div>
+              </template>
+              <template x-for="event in $store.paperclipZero.recentCostLedger" :key="event.id">
+                <div class="paperclip-row">
+                  <div>
+                    <div class="row-title">
+                      <span x-text="event.adapter_kind || event.source_type"></span>
+                      <span> • </span>
+                      <span x-text="event.project_name || 'No project'"></span>
+                    </div>
+                    <div class="row-meta">
+                      <span class="paperclip-pill" x-text="event.provider || 'runtime'"></span>
+                      <span x-text="event.model || 'unknown model'"></span>
+                    </div>
+                    <div class="row-subtle" x-text="event.occurred_at || 'Pending'"></div>
+                  </div>
+                  <div class="employee-signal">
+                    <span>Cost</span>
+                    <strong x-text="$store.paperclipZero.formatBudgetValue(event.billed_cents, 'billed_cents')"></strong>
+                  </div>
+                </div>
+              </template>
+            </div>
+
+            <div class="paperclip-actions">
+              <button
+                class="paperclip-button paperclip-button-secondary"
+                @click="$store.paperclipZero.resetBudgetPolicyForm()"
+              >
+                Reset
+              </button>
+              <button class="paperclip-button" @click="$store.paperclipZero.saveBudgetPolicy()">
+                Save Policy
+              </button>
+            </div>
+          </div>
+        </div>
+      </template>
+
+      <template x-if="$store.paperclipZero.tab === 'adapters'">
+        <div class="paperclip-grid two-up">
+          <div class="paperclip-card">
+            <div class="card-title-row">
+              <div>
+                <h2>Adapter Registry</h2>
+                <p class="card-copy">
+                  Local scheduler is one adapter among many. External runtimes like Claude Code,
+                  OpenAI Codex, shell workers, and webhook-based agents execute elsewhere and phone
+                  home into this control plane.
+                </p>
+              </div>
+              <button
+                class="paperclip-link-button"
+                @click="$store.paperclipZero.resetAdapterForm()"
+              >
+                New Adapter
+              </button>
+            </div>
+
+            <div class="paperclip-list">
+              <template x-if="$store.paperclipZero.adapters.length === 0">
+                <div class="paperclip-empty">No adapters configured.</div>
+              </template>
+
+              <template x-for="adapter in $store.paperclipZero.adapters" :key="adapter.id">
+                <article
+                  class="paperclip-employee-card"
+                  :class="{ 'paperclip-card-selected': $store.paperclipZero.selectedAdapter?.id === adapter.id }"
+                  @click="$store.paperclipZero.selectAdapter(adapter.id)"
+                >
+                  <div class="employee-card-top">
+                    <div>
+                      <div class="row-title" x-text="adapter.name"></div>
+                      <div class="row-meta">
+                        <span class="paperclip-pill" x-text="$store.paperclipZero.adapterTypeLabel(adapter.type)"></span>
+                        <span
+                          class="paperclip-pill"
+                          :class="$store.paperclipZero.statusClass(adapter.enabled ? 'done' : 'blocked')"
+                          x-text="adapter.enabled ? 'enabled' : 'disabled'"
+                        ></span>
+                      </div>
+                    </div>
+                    <div class="employee-signal">
+                      <span>Health</span>
+                      <strong x-text="adapter.last_health_status || 'Not tested'"></strong>
+                    </div>
+                  </div>
+
+                  <div class="employee-attribute-grid">
+                    <div class="employee-attribute">
+                      <span>Execution</span>
+                      <strong x-text="adapter.execution_mode_label"></strong>
+                    </div>
+                    <div class="employee-attribute">
+                      <span>Skill Sync</span>
+                      <strong x-text="adapter.skill_sync_mode_label"></strong>
+                    </div>
+                    <div class="employee-attribute">
+                      <span>Status Delivery</span>
+                      <strong x-text="adapter.status_delivery_label"></strong>
+                    </div>
+                    <div class="employee-attribute">
+                      <span>Session Continuity</span>
+                      <strong x-text="adapter.session_continuity_label"></strong>
+                    </div>
+                  </div>
+
+                  <div class="employee-attribute-grid adapter-runtime-grid">
+                    <div class="employee-attribute">
+                      <span>Latest State</span>
+                      <strong x-text="$store.paperclipZero.adapterLatestStateLabel(adapter.id)"></strong>
+                    </div>
+                    <div class="employee-attribute">
+                      <span>Last Phone Home</span>
+                      <strong x-text="$store.paperclipZero.adapterLastHeartbeatLabel(adapter.id)"></strong>
+                    </div>
+                    <div class="employee-attribute">
+                      <span>Session Key</span>
+                      <strong x-text="$store.paperclipZero.adapterSessionLabel(adapter.id)"></strong>
+                    </div>
+                    <div class="employee-attribute">
+                      <span>External Run</span>
+                      <strong x-text="$store.paperclipZero.adapterExternalRunLabel(adapter.id)"></strong>
+                    </div>
+                  </div>
+
+                  <div
+                    class="row-subtle"
+                    x-text="$store.paperclipZero.adapterLatestSummary(adapter.id) || adapter.updated_at || adapter.created_at || 'Just configured.'"
+                  ></div>
+
+                  <div class="row-actions employee-actions">
+                    <button
+                      class="paperclip-link-button"
+                      @click.stop="$store.paperclipZero.selectAdapter(adapter.id)"
+                    >
+                      Inspect
+                    </button>
+                    <button
+                      class="paperclip-link-button"
+                      @click.stop="$store.paperclipZero.editAdapter(adapter)"
+                    >
+                      Edit
+                    </button>
+                    <button
+                      class="paperclip-link-button paperclip-link-button-danger"
+                      x-show="adapter.type !== 'local_scheduler'"
+                      @click.stop="$store.paperclipZero.deleteAdapter(adapter)"
+                    >
+                      Delete
+                    </button>
+                  </div>
+                </article>
+              </template>
+            </div>
+
+            <div class="paperclip-divider"></div>
+
+            <div class="card-title-row">
+              <div>
+                <h3>Selected Adapter</h3>
+                <p class="card-copy">
+                  Inspect auth posture, latest delivery path, and heartbeat history for the
+                  current adapter without leaving the control plane.
+                </p>
+              </div>
+              <span class="card-kicker">adapter detail</span>
+            </div>
+
+            <template x-if="$store.paperclipZero.selectedAdapter">
+              <div class="paperclip-run-detail adapter-detail-panel">
+                <div class="detail-row">
+                  <div>
+                    <div class="row-title" x-text="$store.paperclipZero.selectedAdapter.name"></div>
+                    <div class="row-meta">
+                      <span
+                        class="paperclip-pill"
+                        x-text="$store.paperclipZero.adapterTypeLabel($store.paperclipZero.selectedAdapter.type)"
+                      ></span>
+                      <span
+                        class="paperclip-pill"
+                        :class="$store.paperclipZero.adapterRunStateClass($store.paperclipZero.selectedAdapterRun?.state || 'queued')"
+                        x-text="$store.paperclipZero.adapterLatestStateLabel($store.paperclipZero.selectedAdapter.id)"
+                      ></span>
+                    </div>
+                  </div>
+                  <div class="employee-signal">
+                    <span>Last Phone Home</span>
+                    <strong x-text="$store.paperclipZero.adapterLastHeartbeatLabel($store.paperclipZero.selectedAdapter.id)"></strong>
+                  </div>
+                </div>
+
+                <div class="employee-attribute-grid adapter-detail-grid">
+                  <div class="employee-attribute">
+                    <span>Auth Mode</span>
+                    <strong x-text="$store.paperclipZero.selectedAdapter.auth_mode_label"></strong>
+                  </div>
+                  <div class="employee-attribute">
+                    <span>Signature Mode</span>
+                    <strong x-text="$store.paperclipZero.selectedAdapter.signature_mode_label"></strong>
+                  </div>
+                  <div class="employee-attribute">
+                    <span>Latest Delivery</span>
+                    <strong x-text="$store.paperclipZero.selectedAdapter.latest_status_source_label || 'Unknown'"></strong>
+                  </div>
+                  <div class="employee-attribute">
+                    <span>Health Status</span>
+                    <strong x-text="$store.paperclipZero.selectedAdapter.last_health_status || 'Not tested'"></strong>
+                  </div>
+                </div>
+
+                <template x-if="$store.paperclipZero.selectedAdapterRun">
+                  <div class="employee-attribute-grid adapter-run-detail-grid">
+                    <div class="employee-attribute">
+                      <span>External Run</span>
+                      <strong x-text="$store.paperclipZero.selectedAdapterRun.external_run_id || 'No external run'"></strong>
+                    </div>
+                    <div class="employee-attribute">
+                      <span>Session Key</span>
+                      <strong x-text="$store.paperclipZero.selectedAdapterRun.session_key || 'Not established'"></strong>
+                    </div>
+                    <div class="employee-attribute">
+                      <span>Context ID</span>
+                      <strong x-text="$store.paperclipZero.selectedAdapterRun.context_id || 'Pending'"></strong>
+                    </div>
+                    <div class="employee-attribute">
+                      <span>Wake Reason</span>
+                      <strong x-text="$store.paperclipZero.selectedAdapterRun.wake_reason || 'Not reported'"></strong>
+                    </div>
+                    <div class="employee-attribute">
+                      <span>Comment ID</span>
+                      <strong x-text="$store.paperclipZero.selectedAdapterRun.comment_id || 'None'"></strong>
+                    </div>
+                    <div class="employee-attribute">
+                      <span>Approval ID</span>
+                      <strong x-text="$store.paperclipZero.selectedAdapterRun.approval_id || 'None'"></strong>
+                    </div>
+                  </div>
+                </template>
+
+                <div
+                  class="paperclip-note"
+                  x-text="$store.paperclipZero.adapterLatestSummary($store.paperclipZero.selectedAdapter.id) || 'No remote summary yet.'"
+                ></div>
+
+                <template x-if="$store.paperclipZero.selectedAdapterRuns.length > 0">
+                  <div class="paperclip-actions adapter-run-switcher">
+                    <template
+                      x-for="run in $store.paperclipZero.selectedAdapterRuns.slice(0, 6)"
+                      :key="run.id"
+                    >
+                      <button
+                        class="paperclip-link-button paperclip-button-compact"
+                        :class="{ 'is-active': $store.paperclipZero.selectedAdapterRun?.id === run.id }"
+                        @click="$store.paperclipZero.selectAdapterRun(run.id)"
+                        x-text="run.external_run_id || run.run_id || run.id"
+                      ></button>
+                    </template>
+                  </div>
+                </template>
+
+                <div class="card-title-row compact">
+                  <div>
+                    <h3>Heartbeat Timeline</h3>
+                    <p class="card-copy">
+                      Each phone-home event is appended here so you can inspect the run lifecycle
+                      without opening a separate trace view.
+                    </p>
+                  </div>
+                  <span class="card-kicker">run events</span>
+                </div>
+
+                <div class="paperclip-list">
+                  <template x-if="$store.paperclipZero.selectedAdapterTimeline.length === 0">
+                    <div class="paperclip-empty">No heartbeat events for the selected run yet.</div>
+                  </template>
+
+                  <template
+                    x-for="event in $store.paperclipZero.selectedAdapterTimeline"
+                    :key="`${event.occurred_at}-${event.state}-${event.status_source}`"
+                  >
+                    <div class="paperclip-row queue-row">
+                      <div>
+                        <div class="row-meta">
+                          <span
+                            class="paperclip-pill"
+                            :class="$store.paperclipZero.adapterRunStateClass(event.state)"
+                            x-text="$store.paperclipZero.adapterTimelineStateLabel(event)"
+                          ></span>
+                          <span x-text="event.status_source || 'reported'"></span>
+                          <span x-show="event.wake_reason" x-text="event.wake_reason"></span>
+                        </div>
+                        <div
+                          class="row-subtle"
+                          x-text="event.summary || event.error_excerpt || 'Heartbeat received.'"
+                        ></div>
+                      </div>
+                      <div class="employee-signal">
+                        <span>Occurred</span>
+                        <strong x-text="event.occurred_at || 'Pending'"></strong>
+                      </div>
+                    </div>
+                  </template>
+                </div>
+              </div>
+            </template>
+
+            <template x-if="!$store.paperclipZero.selectedAdapter">
+              <div class="paperclip-empty">
+                Select an adapter to inspect its auth and heartbeat detail.
+              </div>
+            </template>
+          </div>
+
+          <div class="paperclip-card">
+            <div class="card-title-row">
+              <div>
+                <h2
+                  x-text="$store.paperclipZero.selectedAdapterId ? 'Edit Adapter' : 'New Adapter'"
+                ></h2>
+                <p class="card-copy">
+                  Adapters describe where the agent actually runs. Paperclip Zero only stores the
+                  registry, health, and run telemetry.
+                </p>
+              </div>
+              <span class="card-kicker">execution connectors</span>
+            </div>
+
+            <div class="paperclip-note">
+              Test Adapter validates the adapter contract and health metadata without running the
+              agent runtime.
+            </div>
+
+            <template x-if="$store.paperclipZero.adapterValidation">
+              <div class="paperclip-note paperclip-validation-panel">
+                <div class="card-title-row compact">
+                  <div>
+                    <h3>Validation Result</h3>
+                    <p class="card-copy">
+                      Contract checks run inside the control plane only. External runtimes still
+                      execute and report status from their own environment.
+                    </p>
+                  </div>
+                  <span
+                    class="paperclip-pill"
+                    :class="$store.paperclipZero.adapterValidation.ok ? 'paperclip-status-succeeded' : 'paperclip-status-blocked'"
+                    x-text="$store.paperclipZero.adapterValidation.ok ? 'Valid' : 'Invalid'"
+                  ></span>
+                </div>
+                <div class="employee-attribute-grid validation-grid">
+                  <div class="employee-attribute">
+                    <span>Adapter Type</span>
+                    <strong x-text="$store.paperclipZero.adapterValidation.adapter_type || 'Unknown'"></strong>
+                  </div>
+                  <div class="employee-attribute">
+                    <span>Health Status</span>
+                    <strong x-text="$store.paperclipZero.adapterValidation.health_status || 'Pending'"></strong>
+                  </div>
+                </div>
+                <div class="row-subtle" x-text="$store.paperclipZero.adapterValidation.checked_at || 'Pending check time'"></div>
+                <template x-if="($store.paperclipZero.adapterValidation.errors || []).length">
+                  <div class="validation-list">
+                    <strong>Errors</strong>
+                    <template
+                      x-for="message in $store.paperclipZero.adapterValidation.errors"
+                      :key="message"
+                    >
+                      <div class="row-subtle" x-text="message"></div>
+                    </template>
+                  </div>
+                </template>
+                <template x-if="($store.paperclipZero.adapterValidation.warnings || []).length">
+                  <div class="validation-list">
+                    <strong>Warnings</strong>
+                    <template
+                      x-for="message in $store.paperclipZero.adapterValidation.warnings"
+                      :key="message"
+                    >
+                      <div class="row-subtle" x-text="message"></div>
+                    </template>
+                  </div>
+                </template>
+              </div>
+            </template>
+
+            <div class="paperclip-form-grid">
+              <label class="paperclip-field">
+                <span>Name</span>
+                <input type="text" x-model="$store.paperclipZero.adapterForm.name" />
+              </label>
+
+              <label class="paperclip-field">
+                <span>Type</span>
+                <select x-model="$store.paperclipZero.adapterForm.type">
+                  <template
+                    x-for="option in $store.paperclipZero.adapterTypeOptions"
+                    :key="option.value"
+                  >
+                    <option :value="option.value" x-text="option.label"></option>
+                  </template>
+                </select>
+              </label>
+
+              <div class="paperclip-toggle-grid">
+                <label class="paperclip-inline-toggle paperclip-inline-toggle-card">
+                  <input type="checkbox" x-model="$store.paperclipZero.adapterForm.enabled" />
+                  <span>Adapter enabled</span>
+                </label>
+                <label
+                  class="paperclip-inline-toggle paperclip-inline-toggle-card"
+                  x-show="$store.paperclipZero.adapterForm.type === 'cursor_cloud'"
+                >
+                  <input
+                    type="checkbox"
+                    x-model="$store.paperclipZero.adapterForm.config.autoCreatePr"
+                  />
+                  <span>Auto Create PR</span>
+                </label>
+                <label
+                  class="paperclip-inline-toggle paperclip-inline-toggle-card"
+                  x-show="$store.paperclipZero.adapterForm.type === 'cursor_cloud'"
+                >
+                  <input
+                    type="checkbox"
+                    x-model="$store.paperclipZero.adapterForm.config.enableWebhooks"
+                  />
+                  <span>Enable Webhooks</span>
+                </label>
+                <label
+                  class="paperclip-inline-toggle paperclip-inline-toggle-card"
+                  x-show="$store.paperclipZero.adapterForm.type === 'claude_local'"
+                >
+                  <input
+                    type="checkbox"
+                    x-model="$store.paperclipZero.adapterForm.config.dangerouslySkipPermissions"
+                  />
+                  <span>Dangerously Skip Permissions</span>
+                </label>
+                <label
+                  class="paperclip-inline-toggle paperclip-inline-toggle-card"
+                  x-show="$store.paperclipZero.adapterForm.type === 'codex_local'"
+                >
+                  <input
+                    type="checkbox"
+                    x-model="$store.paperclipZero.adapterForm.config.dangerouslyBypassApprovalsAndSandbox"
+                  />
+                  <span>Bypass Approvals and Sandbox</span>
+                </label>
+              </div>
+
+              <div class="employee-attribute-grid adapter-contract-grid paperclip-field-wide">
+                <div class="employee-attribute">
+                  <span>Execution Mode</span>
+                  <strong
+                    x-text="$store.paperclipZero.selectedAdapterContract.execution_mode_label"
+                  ></strong>
+                </div>
+                <div class="employee-attribute">
+                  <span>Skill Sync</span>
+                  <strong
+                    x-text="$store.paperclipZero.selectedAdapterContract.skill_sync_mode_label"
+                  ></strong>
+                </div>
+                <div class="employee-attribute">
+                  <span>Status Delivery</span>
+                  <strong
+                    x-text="$store.paperclipZero.selectedAdapterContract.status_delivery_label"
+                  ></strong>
+                </div>
+                <div class="employee-attribute">
+                  <span>Session Continuity</span>
+                  <strong
+                    x-text="$store.paperclipZero.selectedAdapterContract.session_continuity_label"
+                  ></strong>
+                </div>
+              </div>
+
+              <label
+                class="paperclip-field paperclip-field-wide"
+                x-show="['http', 'openclaw_gateway'].includes($store.paperclipZero.adapterForm.type)"
+              >
+                <span>URL</span>
+                <input type="text" x-model="$store.paperclipZero.adapterForm.config.url" />
+              </label>
+
+              <label
+                class="paperclip-field paperclip-field-wide"
+                x-show="$store.paperclipZero.adapterForm.type === 'http'"
+              >
+                <span>Headers JSON</span>
+                <textarea
+                  rows="4"
+                  x-model="$store.paperclipZero.adapterForm.config.headers_json"
+                  placeholder='{"Authorization":"Bearer ..."}'
+                ></textarea>
+              </label>
+
+              <label
+                class="paperclip-field"
+                x-show="$store.paperclipZero.adapterForm.type === 'process'"
+              >
+                <span>Command</span>
+                <input type="text" x-model="$store.paperclipZero.adapterForm.config.command" />
+              </label>
+
+              <label
+                class="paperclip-field"
+                x-show="['process', 'claude_local', 'codex_local', 'cursor_local', 'gemini_local', 'opencode_local', 'hermes_local', 'pi_local'].includes($store.paperclipZero.adapterForm.type)"
+              >
+                <span>Working Directory</span>
+                <input type="text" x-model="$store.paperclipZero.adapterForm.config.cwd" />
+              </label>
+
+              <label
+                class="paperclip-field"
+                x-show="['claude_local', 'codex_local', 'cursor_local', 'cursor_cloud', 'gemini_local', 'opencode_local', 'hermes_local', 'pi_local', 'openai_codex', 'claude_code'].includes($store.paperclipZero.adapterForm.type)"
+              >
+                <span>Model</span>
+                <input type="text" x-model="$store.paperclipZero.adapterForm.config.model" />
+              </label>
+
+              <label
+                class="paperclip-field paperclip-field-wide"
+                x-show="['claude_local', 'codex_local', 'cursor_cloud', 'gemini_local', 'opencode_local', 'hermes_local', 'pi_local', 'openai_codex', 'claude_code'].includes($store.paperclipZero.adapterForm.type)"
+              >
+                <span>Prompt Template</span>
+                <textarea
+                  rows="4"
+                  x-model="$store.paperclipZero.adapterForm.config.promptTemplate"
+                ></textarea>
+              </label>
+
+              <label
+                class="paperclip-field paperclip-field-wide"
+                x-show="['process', 'claude_local', 'codex_local', 'cursor_cloud', 'cursor_local', 'gemini_local', 'opencode_local', 'hermes_local', 'pi_local'].includes($store.paperclipZero.adapterForm.type)"
+              >
+                <span>Env JSON</span>
+                <textarea
+                  rows="4"
+                  x-model="$store.paperclipZero.adapterForm.config.env_json"
+                  placeholder='{"OPENAI_API_KEY":"secret_ref:..."}'
+                ></textarea>
+              </label>
+
+              <label
+                class="paperclip-field"
+                x-show="$store.paperclipZero.adapterForm.type === 'cursor_cloud'"
+              >
+                <span>Repository</span>
+                <input type="text" x-model="$store.paperclipZero.adapterForm.config.repository" />
+              </label>
+
+              <label
+                class="paperclip-field"
+                x-show="$store.paperclipZero.adapterForm.type === 'cursor_cloud'"
+              >
+                <span>Ref</span>
+                <input type="text" x-model="$store.paperclipZero.adapterForm.config.ref" />
+              </label>
+
+              <label
+                class="paperclip-field"
+                x-show="$store.paperclipZero.adapterForm.type === 'cursor_cloud'"
+              >
+                <span>Branch Name</span>
+                <input type="text" x-model="$store.paperclipZero.adapterForm.config.branchName" />
+              </label>
+
+              <label
+                class="paperclip-field"
+                x-show="$store.paperclipZero.adapterForm.type === 'cursor_cloud'"
+              >
+                <span>Poll Interval (sec)</span>
+                <input
+                  type="number"
+                  x-model="$store.paperclipZero.adapterForm.config.pollIntervalSec"
+                />
+              </label>
+
+              <label
+                class="paperclip-field paperclip-field-wide"
+                x-show="$store.paperclipZero.adapterForm.type === 'cursor_cloud'"
+              >
+                <span>Paperclip Public URL</span>
+                <input
+                  type="text"
+                  x-model="$store.paperclipZero.adapterForm.config.paperclipPublicUrl"
+                />
+              </label>
+
+              <label
+                class="paperclip-field"
+                x-show="['http', 'process', 'claude_local', 'codex_local', 'cursor_cloud', 'cursor_local', 'gemini_local', 'opencode_local', 'hermes_local', 'pi_local', 'openai_codex', 'claude_code', 'shell_process', 'openclaw_gateway'].includes($store.paperclipZero.adapterForm.type)"
+              >
+                <span>Timeout (sec)</span>
+                <input type="number" x-model="$store.paperclipZero.adapterForm.config.timeoutSec" />
+              </label>
+
+              <label
+                class="paperclip-field"
+                x-show="['claude_local', 'codex_local', 'cursor_cloud'].includes($store.paperclipZero.adapterForm.type)"
+              >
+                <span>Grace (sec)</span>
+                <input type="number" x-model="$store.paperclipZero.adapterForm.config.graceSec" />
+              </label>
+
+              <label
+                class="paperclip-field"
+                x-show="$store.paperclipZero.adapterForm.type === 'claude_local'"
+              >
+                <span>Max Turns Per Run</span>
+                <input
+                  type="number"
+                  x-model="$store.paperclipZero.adapterForm.config.maxTurnsPerRun"
+                />
+              </label>
+
+              <label class="paperclip-field paperclip-field-wide">
+                <span>Webhook Token</span>
+                <input
+                  type="text"
+                  x-model="$store.paperclipZero.adapterForm.config.webhook_token"
+                  placeholder="webhook_token"
+                />
+              </label>
+
+              <label
+                class="paperclip-field paperclip-field-wide"
+                x-show="['http', 'cursor_cloud', 'openai_codex', 'claude_code', 'shell_process', 'openclaw_gateway'].includes($store.paperclipZero.adapterForm.type)"
+              >
+                <span>Webhook Secret</span>
+                <input
+                  type="text"
+                  x-model="$store.paperclipZero.adapterForm.config.webhook_secret"
+                  placeholder="webhook_secret"
+                />
+              </label>
+            </div>
+
+            <div class="paperclip-divider"></div>
+
+            <div class="card-title-row">
+              <div>
+                <h3>Recent External Activity</h3>
+                <p class="card-copy">
+                  Start, heartbeat, and terminal events arrive through the reporting API and are
+                  normalized into the control plane.
+                </p>
+              </div>
+              <span class="card-kicker">adapter runs</span>
+            </div>
+
+            <div class="paperclip-list">
+              <template x-if="$store.paperclipZero.recentAdapterRuns.length === 0">
+                <div class="paperclip-empty">No external adapter activity yet.</div>
+              </template>
+
+              <template x-for="run in $store.paperclipZero.recentAdapterRuns" :key="run.id">
+                <div class="paperclip-row">
+                  <div>
+                    <div class="row-title">
+                      <span
+                        x-text="$store.paperclipZero.adapters.find(item => item.id === run.adapter_id)?.name || run.adapter_id"
+                      ></span>
+                      <span> • </span>
+                      <span x-text="run.external_run_id || run.id"></span>
+                    </div>
+                    <div class="row-meta">
+                      <span
+                        class="paperclip-pill"
+                        :class="$store.paperclipZero.adapterRunStateClass(run.state)"
+                        x-text="$store.paperclipZero.adapterRunStateLabel(run.state)"
+                      ></span>
+                      <span x-text="$store.paperclipZero.employeeName(run.employee_id)"></span>
+                      <span x-show="run.run_id" x-text="run.run_id"></span>
+                      <span x-show="run.wake_reason" x-text="run.wake_reason"></span>
+                    </div>
+                    <div class="employee-attribute-grid runtime-metadata-grid">
+                      <div class="employee-attribute">
+                        <span>Status Source</span>
+                        <strong x-text="run.status_source || 'Reported'"></strong>
+                      </div>
+                      <div class="employee-attribute">
+                        <span>Raw Status</span>
+                        <strong x-text="run.raw_status || run.state || 'Unknown'"></strong>
+                      </div>
+                    </div>
+                    <div class="employee-attribute-grid runtime-identity-grid">
+                      <div class="employee-attribute">
+                        <span>Session Key</span>
+                        <strong x-text="run.session_key || 'Not established'"></strong>
+                      </div>
+                      <div class="employee-attribute">
+                        <span>Context ID</span>
+                        <strong x-text="run.context_id || 'Pending'"></strong>
+                      </div>
+                      <div class="employee-attribute">
+                        <span>Comment ID</span>
+                        <strong x-text="run.comment_id || 'None'"></strong>
+                      </div>
+                      <div class="employee-attribute">
+                        <span>Approval ID</span>
+                        <strong x-text="run.approval_id || 'None'"></strong>
+                      </div>
+                    </div>
+                    <div class="row-subtle" x-text="run.summary || run.error_excerpt || 'No summary yet.'"></div>
+                  </div>
+                  <div class="employee-signal">
+                    <span>Heartbeat</span>
+                    <strong x-text="run.last_heartbeat_at || run.started_at || 'Pending'"></strong>
+                  </div>
+                </div>
+              </template>
+            </div>
+
+            <div class="paperclip-actions">
+              <button
+                class="paperclip-button paperclip-button-secondary"
+                @click="$store.paperclipZero.validateAdapter()"
+              >
+                Test Adapter
+              </button>
+              <button
+                class="paperclip-button paperclip-button-secondary"
+                @click="$store.paperclipZero.resetAdapterForm()"
+              >
+                Reset
+              </button>
+              <button class="paperclip-button" @click="$store.paperclipZero.saveAdapter()">
+                Save Adapter
+              </button>
+            </div>
+          </div>
+        </div>
+      </template>
+    </div>
+  </template>
+</div>
+
+<style>
+  .modal-inner.paperclip-zero-modal {
+    width: min(98vw, 1380px);
+    max-width: 1380px;
+    max-height: 94vh;
+  }
+
+  .modal-inner.paperclip-zero-modal .modal-scroll {
+    padding: 0.5rem;
+  }
+
+  .paperclip-shell {
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
+    overflow: hidden;
+    color: hsl(220 12% 90%);
+    background:
+      radial-gradient(circle at top right, rgba(82, 123, 214, 0.2), transparent 28%),
+      linear-gradient(180deg, hsl(220 16% 11%), hsl(220 16% 8%));
+    border: 1px solid hsl(220 10% 18%);
+    border-radius: 22px;
+    padding: 18px;
+    box-shadow: 0 28px 90px rgba(0, 0, 0, 0.36);
+  }
+
+  .paperclip-header,
+  .paperclip-header-actions,
+  .paperclip-tabs,
+  .paperclip-summary-grid,
+  .paperclip-grid,
+  .paperclip-actions,
+  .row-actions,
+  .row-meta,
+  .detail-row,
+  .card-title-row,
+  .employee-card-top,
+  .paperclip-toggle-grid {
+    display: flex;
+  }
+
+  .paperclip-header,
+  .card-title-row,
+  .detail-row,
+  .employee-card-top {
+    justify-content: space-between;
+    align-items: flex-start;
+  }
+
+  .paperclip-header {
+    gap: 14px;
+    margin-bottom: 14px;
+  }
+
+  .paperclip-header-copy {
+    max-width: 760px;
+  }
+
+  .paperclip-header h1 {
+    margin: 4px 0;
+    font-size: clamp(1.9rem, 2.4vw, 2.45rem);
+    letter-spacing: -0.04em;
+  }
+
+  .paperclip-header p,
+  .card-copy,
+  .row-subtle,
+  .summary-meta,
+  .paperclip-empty,
+  .paperclip-note {
+    color: hsl(220 10% 66%);
+  }
+
+  .paperclip-eyebrow,
+  .summary-label,
+  .card-kicker {
+    text-transform: uppercase;
+    letter-spacing: 0.14em;
+    font-size: 0.7rem;
+    color: hsl(220 10% 56%);
+  }
+
+  .paperclip-header-actions,
+  .paperclip-tabs,
+  .paperclip-summary-grid,
+  .paperclip-grid,
+  .paperclip-actions,
+  .row-actions,
+  .row-meta,
+  .paperclip-toggle-grid {
+    gap: 10px;
+  }
+
+  .paperclip-header-actions,
+  .row-actions,
+  .paperclip-actions,
+  .paperclip-tabs,
+  .paperclip-summary-grid,
+  .paperclip-grid {
+    flex-wrap: wrap;
+  }
+
+  .paperclip-tabs {
+    margin-bottom: 14px;
+  }
+
+  .paperclip-tab,
+  .paperclip-button,
+  .paperclip-link-button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 2.45rem;
+    border-radius: 999px;
+    border: 1px solid hsl(220 10% 22%);
+    background: hsl(220 14% 14%);
+    color: inherit;
+    cursor: pointer;
+    transition: 140ms ease;
+    font-weight: 650;
+    text-decoration: none;
+    white-space: nowrap;
+  }
+
+  .paperclip-tab,
+  .paperclip-link-button {
+    padding: 0.55rem 0.95rem;
+    font-size: 0.82rem;
+  }
+
+  .paperclip-button {
+    padding: 0.65rem 1rem;
+    background: linear-gradient(180deg, hsl(220 76% 62%), hsl(220 68% 56%));
+    border-color: rgba(126, 167, 255, 0.24);
+    color: white;
+  }
+
+  .paperclip-button-secondary {
+    background: rgba(255, 255, 255, 0.03);
+    color: hsl(220 12% 90%);
+  }
+
+  .paperclip-button-danger {
+    background: linear-gradient(180deg, hsl(8 70% 58%), hsl(6 64% 48%));
+    border-color: rgba(236, 138, 121, 0.34);
+    color: white;
+  }
+
+  .paperclip-button-compact {
+    min-height: 2.2rem;
+    padding: 0.48rem 0.9rem;
+  }
+
+  .paperclip-link-button {
+    background: rgba(95, 135, 220, 0.08);
+    border-color: rgba(95, 135, 220, 0.2);
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.03);
+  }
+
+  .paperclip-link-button-danger {
+    border-color: rgba(217, 95, 78, 0.24);
+    background: rgba(217, 95, 78, 0.08);
+    color: hsl(12 80% 76%);
+  }
+
+  .paperclip-tab.is-active,
+  .paperclip-link-button:hover,
+  .paperclip-button:hover,
+  .paperclip-tab:hover {
+    transform: translateY(-1px);
+    border-color: rgba(126, 167, 255, 0.42);
+  }
+
+  .paperclip-tab.is-active {
+    background: rgba(82, 123, 214, 0.2);
+  }
+
+  .paperclip-summary-grid {
+    margin-bottom: 14px;
+  }
+
+  .summary-card {
+    flex: 1 1 142px;
+  }
+
+  .summary-card strong {
+    display: block;
+    margin: 0.25rem 0;
+    font-size: 1.7rem;
+    letter-spacing: -0.05em;
+  }
+
+  .paperclip-overview-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+    gap: 10px;
+  }
+
+  .paperclip-grid.two-up > * {
+    flex: 1 1 390px;
+    min-width: 0;
+  }
+
+  .paperclip-card {
+    min-width: 0;
+    background:
+      linear-gradient(180deg, rgba(255, 255, 255, 0.02), rgba(255, 255, 255, 0.01)),
+      hsl(220 14% 13%);
+    border: 1px solid hsl(220 10% 18%);
+    border-radius: 18px;
+    padding: 14px;
+  }
+
+  .paperclip-card h2,
+  .paperclip-card h3,
+  .paperclip-card p {
+    margin: 0;
+  }
+
+  .card-title-row.compact {
+    align-items: center;
+  }
+
+  .card-copy {
+    margin-top: 0.25rem;
+    font-size: 0.8rem;
+    max-width: 44rem;
+  }
+
+  .paperclip-list,
+  .paperclip-run-detail {
+    display: grid;
+    gap: 8px;
+    margin-top: 12px;
+  }
+
+  .paperclip-row,
+  .paperclip-employee-card,
+  .paperclip-note {
+    border-radius: 15px;
+    border: 1px solid rgba(255, 255, 255, 0.05);
+    background: rgba(255, 255, 255, 0.028);
+  }
+
+  .paperclip-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 14px;
+    padding: 10px;
+  }
+
+  .paperclip-row > * {
+    min-width: 0;
+  }
+
+  .paperclip-row > :first-child {
+    flex: 1 1 auto;
+  }
+
+  .paperclip-employee-card {
+    padding: 12px;
+  }
+
+  .paperclip-card-selected {
+    border-color: rgba(126, 167, 255, 0.42);
+    box-shadow: inset 0 0 0 1px rgba(126, 167, 255, 0.12);
+  }
+
+  .roster-list {
+    gap: 12px;
+  }
+
+  .employee-card-top {
+    gap: 12px;
+  }
+
+  .employee-signal {
+    display: grid;
+    justify-items: end;
+    gap: 2px;
+    text-align: right;
+  }
+
+  .employee-signal span,
+  .employee-attribute span {
+    font-size: 0.72rem;
+    text-transform: uppercase;
+    letter-spacing: 0.1em;
+    color: hsl(220 10% 58%);
+  }
+
+  .employee-signal strong,
+  .employee-attribute strong {
+    font-size: 0.86rem;
+    line-height: 1.4;
+    overflow-wrap: anywhere;
+  }
+
+  .employee-attribute-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+    margin-top: 10px;
+  }
+
+  .employee-attribute {
+    display: grid;
+    gap: 4px;
+    padding: 10px;
+    border-radius: 12px;
+    background: rgba(255, 255, 255, 0.025);
+  }
+
+  .employee-actions {
+    margin-top: 12px;
+  }
+
+  .approval-card {
+    gap: 12px;
+  }
+
+  .row-title {
+    font-weight: 700;
+    overflow-wrap: anywhere;
+  }
+
+  .row-meta,
+  .row-subtle {
+    margin-top: 6px;
+    font-size: 0.8rem;
+    flex-wrap: wrap;
+  }
+
+  .paperclip-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 0.27rem 0.58rem;
+    border-radius: 999px;
+    font-size: 0.72rem;
+    background: rgba(255, 255, 255, 0.06);
+  }
+
+  .paperclip-status-todo,
+  .paperclip-status-queued {
+    background: rgba(103, 121, 153, 0.16);
+    color: hsl(220 15% 78%);
+  }
+
+  .paperclip-status-in_progress,
+  .paperclip-status-running {
+    background: rgba(232, 183, 60, 0.18);
+    color: hsl(45 90% 68%);
+  }
+
+  .paperclip-status-blocked,
+  .paperclip-status-error {
+    background: rgba(226, 92, 74, 0.18);
+    color: hsl(12 87% 72%);
+  }
+
+  .paperclip-status-done,
+  .paperclip-status-succeeded {
+    background: rgba(49, 162, 115, 0.18);
+    color: hsl(145 64% 70%);
+  }
+
+  .paperclip-priority-critical {
+    color: hsl(10 90% 72%);
+  }
+
+  .paperclip-priority-high {
+    color: hsl(26 90% 68%);
+  }
+
+  .paperclip-priority-medium {
+    color: hsl(50 90% 70%);
+  }
+
+  .paperclip-priority-low {
+    color: hsl(220 12% 78%);
+  }
+
+  .paperclip-form-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+    margin-top: 12px;
+  }
+
+  .paperclip-field {
+    display: grid;
+    gap: 6px;
+    min-width: 0;
+    font-size: 0.82rem;
+  }
+
+  .paperclip-field-wide {
+    grid-column: 1 / -1;
+  }
+
+  .paperclip-field input,
+  .paperclip-field select,
+  .paperclip-field textarea {
+    width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
+    border-radius: 12px;
+    border: 1px solid hsl(220 10% 22%);
+    background: hsl(220 15% 11%);
+    color: inherit;
+    padding: 0.7rem 0.78rem;
+  }
+
+  .paperclip-toggle-grid {
+    grid-column: 1 / -1;
+  }
+
+  .paperclip-inline-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 0.8rem;
+  }
+
+  .paperclip-inline-toggle-card {
+    flex: 1 1 180px;
+    padding: 0.8rem 0.9rem;
+    border-radius: 12px;
+    border: 1px solid rgba(255, 255, 255, 0.05);
+    background: rgba(255, 255, 255, 0.025);
+  }
+
+  .paperclip-divider {
+    height: 1px;
+    margin: 14px 0;
+    background: hsl(220 10% 18%);
+  }
+
+  .schedule-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .queue-row {
+    align-items: flex-start;
+  }
+
+  .row-actions.stack {
+    justify-content: flex-end;
+    max-width: 300px;
+  }
+
+  .org-layout-frame {
+    display: grid;
+    grid-template-columns: minmax(0, 1.55fr) minmax(320px, 0.95fr);
+    gap: 10px;
+    align-items: stretch;
+  }
+
+  .org-map-card,
+  .org-detail-card {
+    display: grid;
+    gap: 12px;
+    min-height: clamp(400px, 56vh, 560px);
+    max-height: clamp(400px, 56vh, 560px);
+    align-content: start;
+    overflow: hidden;
+  }
+
+  .org-map-card {
+    grid-template-rows: auto auto minmax(0, 1fr);
+  }
+
+  .org-detail-card {
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+
+  .org-map-note {
+    margin-top: 0;
+  }
+
+  .org-pane-scroll {
+    min-height: 0;
+    overflow: auto;
+  }
+
+  .paperclip-mermaid-shell {
+    border-radius: 18px;
+    border: 1px solid rgba(95, 135, 220, 0.16);
+    background:
+      radial-gradient(circle at top, rgba(83, 123, 214, 0.12), transparent 42%),
+      rgba(9, 12, 18, 0.92);
+  }
+
+  .paperclip-mermaid-stage {
+    min-width: 0;
+    min-height: 100%;
+    padding: 4px;
+  }
+
+  .paperclip-mermaid-stage svg {
+    display: block;
+    width: min(34%, 210px);
+    max-width: 100%;
+    height: auto;
+    margin-inline: auto;
+  }
+
+  .paperclip-mermaid-stage .node.clickable,
+  .paperclip-mermaid-stage .label-container {
+    cursor: pointer;
+  }
+
+  .org-diagram-pane {
+    padding-right: 2px;
+  }
+
+  .org-direct-report-list {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+
+  .org-direct-report-chip {
+    display: grid;
+    gap: 4px;
+    flex: 1 1 160px;
+    min-width: 0;
+    padding: 0.78rem 0.9rem;
+    border-radius: 14px;
+    border: 1px solid rgba(95, 135, 220, 0.16);
+    background: rgba(255, 255, 255, 0.028);
+    color: inherit;
+    text-align: left;
+    cursor: pointer;
+    transition: 140ms ease;
+  }
+
+  .org-direct-report-chip:hover {
+    transform: translateY(-1px);
+    border-color: rgba(126, 167, 255, 0.42);
+    background: rgba(82, 123, 214, 0.14);
+  }
+
+  .org-quick-name {
+    font-weight: 700;
+    overflow-wrap: anywhere;
+  }
+
+  .org-quick-meta {
+    display: inline-flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    font-size: 0.78rem;
+    color: hsl(220 10% 66%);
+  }
+
+  .org-detail-panel {
+    margin-top: 0;
+  }
+
+  .org-detail-grid {
+    margin-top: 0;
+  }
+
+  .paperclip-validation-panel {
+    display: grid;
+    gap: 10px;
+  }
+
+  .validation-grid,
+  .runtime-metadata-grid,
+  .runtime-identity-grid,
+  .adapter-runtime-grid {
+    margin-top: 0;
+  }
+
+  .adapter-detail-panel,
+  .adapter-detail-grid,
+  .adapter-run-detail-grid,
+  .adapter-run-switcher {
+    margin-top: 0;
+  }
+
+  .validation-list {
+    display: grid;
+    gap: 4px;
+  }
+
+  .validation-list strong {
+    font-size: 0.8rem;
+  }
+
+  .paperclip-note {
+    margin-top: 12px;
+    padding: 10px 12px;
+    font-size: 0.84rem;
+    line-height: 1.5;
+  }
+
+  .detail-row {
+    gap: 12px;
+    padding: 0.6rem 0;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+  }
+
+  .detail-row strong {
+    text-align: right;
+    overflow-wrap: anywhere;
+  }
+
+  @media (max-width: 1100px) {
+    .modal-inner.paperclip-zero-modal {
+      width: min(98vw, 1120px);
+    }
+
+    .paperclip-grid.two-up > * {
+      flex-basis: 100%;
+    }
+
+    .org-map-card,
+    .org-detail-card {
+      min-height: auto;
+      max-height: none;
+    }
+
+    .org-layout-frame {
+      grid-template-columns: 1fr;
+    }
+  }
+
+  @media (max-width: 760px) {
+    .paperclip-shell {
+      padding: 16px;
+    }
+
+    .paperclip-form-grid,
+    .employee-attribute-grid,
+    .schedule-grid {
+      grid-template-columns: 1fr;
+    }
+
+    .org-direct-report-list {
+      flex-direction: column;
+    }
+
+    .org-pane-scroll {
+      overflow: visible;
+    }
+
+    .paperclip-row,
+    .employee-card-top,
+    .detail-row {
+      flex-direction: column;
+      align-items: stretch;
+    }
+
+    .employee-signal {
+      justify-items: start;
+      text-align: left;
+    }
+
+    .row-actions.stack {
+      max-width: none;
+      justify-content: flex-start;
+    }
+  }
+</style>
